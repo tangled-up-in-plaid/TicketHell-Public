@@ -45,11 +45,12 @@ The project is structured as a multi-service system rather than a single CRUD ap
 
 ### Backend API
 
-- Spring Boot 3.5
+- Spring Boot 4.0
 - Java 25
 - Spring MVC
+- Spring GraphQL
 - Spring Security
-- Spring Validation 
+- Spring Validation
 - Spring Actuator
 - Spring Data JPA
 
@@ -64,7 +65,7 @@ The project is structured as a multi-service system rather than a single CRUD ap
 
 - PostgreSQL 17
 - Flyway migrations
-- Redis 8.2  
+- Redis 8.2
 - Redis Lua scripts for atomic state transitions
 - Apache Kafka in KRaft mode for local development
 
@@ -76,11 +77,18 @@ The project is structured as a multi-service system rather than a single CRUD ap
 - GitHub Actions CI
 - AWS ECS/RDS-oriented deployment design
 
+### Observability
+
+- OpenTelemetry for distributed tracing
+- OpenTelemetry Collector for local trace ingestion
+- Grafana Tempo for trace storage/search
+- Grafana for trace exploration
+
 ---
 
 ## Architecture
 
-### High-level service architecture 
+### High-level service architecture
 
 ```mermaid
 flowchart LR
@@ -92,6 +100,9 @@ flowchart LR
     hold[Hold / Queue API<br/>Go]
     orch[Queue Orchestrator Worker<br/>Go]
     rt[Realtime Gateway<br/>Go]
+    otel[OpenTelemetry Collector]
+    tempo[(Grafana Tempo)]
+    grafana[Grafana]
 
     zit[Zitadel<br/>OIDC]
     pg[(Postgres<br/>App data DB + Zitadel DB)]
@@ -118,7 +129,14 @@ flowchart LR
   k -->|Availability + queue events| rt
   rt -->|Push live availability + queue updates over WebSocket| web
 
-  zit -->|Identity store| pg
+  zit --> pg
+  
+  web -->|OTLP traces| otel
+  api -->|OTLP traces| otel
+  hold -->|OTLP traces| otel
+  orch -->|OTLP traces| otel
+  otel --> tempo
+  grafana --> tempo
 ```
 
 ---
@@ -137,6 +155,8 @@ The Spring API manages durable ticketing data and provides event, venue, seat av
 
 It validates buyer context, checks sale keys, resolves sales-channel availability, and coordinates with the hold/queue service before returning availability to the UI.
 
+It exposes REST endpoints for transactional hold/queue workflows and GraphQL queries for event discovery, event detail, venue data, and event metadata.
+
 The API also uses Redis to cache sale-window metadata, share event sale keys with the hold/queue service, and coordinate GA release processing.
 
 ### Hold / Queue Service
@@ -145,7 +165,7 @@ The Go hold/queue service manages short-lived sale state in Redis, including sal
 
 Redis Lua scripts are used to keep high-contention inventory and queue updates atomic.
 
-### Queue Orchestrator 
+### Queue Orchestrator
 
 The queue orchestrator worker advances sale state and admits buyers from Redis-backed queues. It supports lobby and sale phases, controlled admission, and explicit queue state changes.
 
@@ -161,7 +181,7 @@ Zitadel provides OIDC identity, project roles, and service-user credentials. The
 
 #### PostgreSQL
 
-PostgreSQL stores durable ticketing data, such as: 
+PostgreSQL stores durable ticketing data, such as:
 - events
 - venues
 - organizers
@@ -176,14 +196,14 @@ In local development, Zitadel also uses PostgreSQL for its own identity store. A
 
 #### Redis
 Redis stores short-lived coordination state, such as:
-- sale-window metadata  
-- sale-key mappings  
+- sale-window metadata
+- sale-key mappings
 - active sale sessions
 - active ticket holds
 - GA availability counters
 - GA release locks and idempotency markers
-- queue state  
-- queue admissions  
+- queue state
+- queue admissions
 
 #### Kafka
 Kafka carries seat, GA, and queue events to the realtime gateway, which pushes them to browser clients over WebSockets.
@@ -218,6 +238,8 @@ The main ticketing flow is:
 - Local Docker Compose stack for Postgres, Redis, Kafka, Zitadel, hold/queue, and realtime services.
 - Automated tests across Java, Go, and Next.js services.
 - GitHub Actions CI with Docker build validation.
+- Local observability stack with OpenTelemetry Collector, Grafana Tempo, and Grafana for distributed trace inspection.
+- Distributed tracing across the web app, Spring API, Go hold/queue service, and queue orchestrator for key ticket hold and queue flows.
 - Previous AWS deployment work for frontend, backend API, and hold/queue services.
 
 ### Current deployment status
@@ -275,5 +297,5 @@ This keeps user-facing queue and hold requests responsive while admission policy
 - Implement batched availability updates for high-traffic sale pages to reduce realtime message volume and avoid excessive UI updates.
 - Create an organizer portal for event and sale management.
 - Recreate the AWS staging environment using Terraform, redeploy the services, and rerun k6 load tests against the deployed services.
-- Add OpenTelemetry-based tracing and metrics, plus production dashboards and alerts.
+- Expand observability with trace metrics, service graphs, dashboards, alerting, and Tempo metrics-generator support.
 
